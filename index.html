@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="A simple, responsive task manager for organising your day.">
+  <title>Daylist — To-Do List</title>
+  <style>
+    :root { --ink:#182230; --muted:#667085; --line:#e7ebf0; --brand:#5b5bd6; --brand-dark:#4545b8; --bg:#f5f7fb; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; padding:40px 18px; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+    .app { width:min(100%,720px); margin:0 auto; }
+    .topline { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; color:var(--muted); font-size:13px; }
+    .logo { color:var(--brand); font-weight:800; letter-spacing:.08em; }
+    .panel { background:#fff; border:1px solid var(--line); border-radius:22px; padding:clamp(22px,5vw,38px); box-shadow:0 12px 40px rgba(25,35,55,.06); }
+    h1 { margin:0; font-size:clamp(30px,6vw,42px); letter-spacing:-.04em; }
+    .intro { margin:7px 0 26px; color:var(--muted); }
+    .entry { display:flex; gap:10px; }
+    input { min-width:0; flex:1; border:1px solid #d9deea; border-radius:12px; padding:14px 15px; font:inherit; outline:none; }
+    input:focus { border-color:var(--brand); box-shadow:0 0 0 3px rgba(91,91,214,.13); }
+    button { border:0; border-radius:12px; padding:12px 17px; background:var(--brand); color:white; font:600 15px inherit; cursor:pointer; }
+    button:hover { background:var(--brand-dark); }
+    button:focus-visible, .filter:focus-visible, input:focus-visible { outline:3px solid rgba(91,91,214,.25); outline-offset:2px; }
+    .toolbar { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:27px 0 12px; flex-wrap:wrap; }
+    .filters { display:flex; gap:6px; }
+    .filter { padding:7px 11px; border-radius:9px; background:transparent; color:var(--muted); font-size:13px; }
+    .filter.active { background:#eeeeff; color:var(--brand-dark); }
+    .count { color:var(--muted); font-size:13px; }
+    ul { list-style:none; padding:0; margin:0; }
+    li { display:flex; align-items:center; gap:12px; padding:15px 2px; border-bottom:1px solid var(--line); }
+    li:last-child { border-bottom:0; }
+    .task-text { flex:1; overflow-wrap:anywhere; }
+    li.done .task-text { color:#98a2b3; text-decoration:line-through; }
+    .check { width:20px; height:20px; accent-color:var(--brand); cursor:pointer; flex:none; }
+    .delete { padding:7px 10px; background:transparent; color:#98a2b3; font-size:13px; }
+    .delete:hover { background:#fff0f0; color:#c03939; }
+    .empty { padding:35px 10px; text-align:center; color:var(--muted); }
+    .footer { display:flex; justify-content:space-between; gap:12px; align-items:center; margin-top:22px; color:var(--muted); font-size:12px; flex-wrap:wrap; }
+    .clear { background:transparent; color:var(--muted); padding:5px; font-size:12px; }
+    .clear:hover { color:#c03939; background:transparent; }
+    @media(max-width:480px) { body{padding:22px 12px;} .entry{flex-direction:column;} .entry button{width:100%;} .toolbar{align-items:flex-start; flex-direction:column;} }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <div class="topline"><span class="logo">DAYLIST</span><span id="today"></span></div>
+    <section class="panel" aria-labelledby="heading">
+      <h1 id="heading">Your day, organised.</h1>
+      <p class="intro">Write it down. Take it one task at a time.</p>
+      <form class="entry" id="task-form">
+        <input id="task-input" type="text" maxlength="160" placeholder="What do you need to do?" aria-label="New task" required>
+        <button type="submit">Add task</button>
+      </form>
+      <div class="toolbar">
+        <div class="filters" role="group" aria-label="Filter tasks">
+          <button class="filter active" type="button" data-filter="all">All</button>
+          <button class="filter" type="button" data-filter="active">Active</button>
+          <button class="filter" type="button" data-filter="completed">Completed</button>
+        </div>
+        <span class="count" id="count">0 tasks left</span>
+      </div>
+      <ul id="task-list" aria-live="polite"></ul>
+      <div class="footer">
+        <span>Tasks are saved automatically on this device.</span>
+        <button class="clear" id="clear-completed" type="button">Clear completed</button>
+      </div>
+    </section>
+  </main>
+  <script>
+    const STORAGE_KEY = "daylist.tasks.v1";
+    const form = document.querySelector("#task-form");
+    const input = document.querySelector("#task-input");
+    const list = document.querySelector("#task-list");
+    const count = document.querySelector("#count");
+    const filterButtons = [...document.querySelectorAll(".filter")];
+    let currentFilter = "all";
+    let tasks = loadTasks();
+
+    function loadTasks() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        return Array.isArray(saved) ? saved.filter(t => t && typeof t.id === "string" && typeof t.text === "string") : [];
+      } catch { return []; }
+    }
+    function saveTasks() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    }
+    function render() {
+      list.replaceChildren();
+      const visible = tasks.filter(task =>
+        currentFilter === "all" ||
+        (currentFilter === "active" && !task.completed) ||
+        (currentFilter === "completed" && task.completed)
+      );
+      const remaining = tasks.filter(t => !t.completed).length;
+      count.textContent = `${remaining} ${remaining === 1 ? "task" : "tasks"} left`;
+
+      if (!visible.length) {
+        const empty = document.createElement("li");
+        empty.className = "empty";
+        empty.textContent = tasks.length ? "No tasks in this view." : "No tasks yet. Add your first task above.";
+        list.append(empty);
+      }
+
+      visible.forEach(task => {
+        const item = document.createElement("li");
+        if (task.completed) item.classList.add("done");
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "check";
+        checkbox.checked = task.completed;
+        checkbox.setAttribute("aria-label", `Mark ${task.text} as ${task.completed ? "active" : "completed"}`);
+        checkbox.addEventListener("change", () => {
+          task.completed = checkbox.checked;
+          saveTasks();
+          render();
+        });
+
+        const text = document.createElement("span");
+        text.className = "task-text";
+        text.textContent = task.text;
+
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "delete";
+        remove.textContent = "Delete";
+        remove.setAttribute("aria-label", `Delete ${task.text}`);
+        remove.addEventListener("click", () => {
+          tasks = tasks.filter(t => t.id !== task.id);
+          saveTasks();
+          render();
+        });
+
+        item.append(checkbox, text, remove);
+        list.append(item);
+      });
+      filterButtons.forEach(button => {
+        const active = button.dataset.filter === currentFilter;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) { input.focus(); return; }
+      tasks.unshift({ id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, text, completed: false });
+      saveTasks();
+      input.value = "";
+      currentFilter = "all";
+      render();
+      input.focus();
+    });
+
+    filterButtons.forEach(button => button.addEventListener("click", () => {
+      currentFilter = button.dataset.filter;
+      render();
+    }));
+
+    document.querySelector("#clear-completed").addEventListener("click", () => {
+      tasks = tasks.filter(task => !task.completed);
+      saveTasks();
+      render();
+    });
+
+    document.querySelector("#today").textContent = new Intl.DateTimeFormat(undefined, {
+      weekday: "long", month: "short", day: "numeric"
+    }).format(new Date());
+    render();
+  </script>
+</body>
+</html>
